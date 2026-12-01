@@ -87,19 +87,27 @@ Request / Observation
 - `analyzeExecutionProfile()`：根据已发生 Activation 计算执行画像。
 - `startStandaloneWorkflow()` / `readStandaloneWorkflow()` / `submitStandaloneEvidence()`：供宿主使用的完整 standalone JS API。
 
+跨语言宿主可启动 `rex-harness api --root <absolute-workspace>`，向 stdin 写入一份 JSON 后关闭输入：
+
+```json
+{"schemaVersion":1,"operation":"request.evaluate","params":{"request":{"explicitIntent":"read-only"}}}
+```
+
+stdout 恰好返回一份 `rex.api-response.v1` JSON。请求上限 8 MiB，响应上限 16 MiB；失败也返回同一信封并以 1 退出。每次调用只运行一个公共 JS 操作，不启动常驻服务。操作参数、Map/Date 数据形式和错误边界见 [公共 JSON 协议](docs/public-json-api.md)。
+
 ## 与 AIOS 的关系
 
 | 能力 | rex-harness 独立模式 | AIOS 增强模式 |
 | --- | --- | --- |
 | Fact、Capability、阶段顺序、Evidence Contract | rex 拥有 | 复用 rex |
 | Workflow Activation、start/status/evidence/resume | `.rex-harness/` | AIOS 持久化为宿主投影 |
-| 对外协议 | `rex-workflow` + compact CLI，`--full` 诊断 | 直接调用完整 JS API |
+| 对外协议 | `rex-workflow` + compact CLI，`--full` 诊断；单次 JSON API | 公共 JS API 或单次 JSON API |
 | 内置 Provider 与可用性检查 | rex 提供并由 Doctor 验证 | 复用 rex；不支持外部覆盖 |
 | 调用 Coding Agent / 模型 | 外部 Agent 或人工执行当前 Command | AIOS runner 执行 |
 | ContextDB、Team、可恢复 Harness | 不包含 | AIOS 提供 |
 | RTK、Headroom、隐私、安全门、审计 | 不包含 | AIOS 提供 |
 
-AIOS Adapter 只保留 rex-native Provider，并直接调用 JS API，不解析 CLI stdout，也不注册 rex MCP。它不能替换 Provider、重选 Capability、重排阶段或从 Team/Harness 路由覆盖 Provider。软件工作流的唯一运行时事实源是 `src/workflows/software-workflow-runtime.mjs`。
+AIOS Adapter 复用 rex-native Provider，通过公共 JS API 或版本化 JSON API 调用 Rex，也不注册 rex MCP。它不能重选 Capability、重排阶段或从 Team/Harness 路由覆盖 Provider。软件工作流的唯一运行时事实源是 `src/workflows/software-workflow-runtime.mjs`。
 
 ## Provider 组合
 

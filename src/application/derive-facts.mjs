@@ -102,7 +102,10 @@ export function deriveSoftwareFacts({
     addFact(FACT.TEST_SCOPE_CONFIRMED, [`activation:${CAPABILITY.TESTING_DESIGN}:completed`]);
     if (testabilityDecision) {
       const decision = normalizeTestabilityDecision(testabilityDecision);
-      if (decision.kind === TESTABILITY_DECISION.BEHAVIOR_DELTA) {
+      // 中文注释：同一冻结场景完成普通或严格周期后，原 RED 只是历史观察，不能再驱动第二次实现。
+      if (decision.kind === TESTABILITY_DECISION.BEHAVIOR_DELTA
+        && !completed.has(CAPABILITY.TESTING_TDD)
+        && !completed.has(CAPABILITY.TESTING_STRICT_TDD)) {
         addFact(FACT.HONEST_RED_CANDIDATE, testabilityEvidenceRefs(decision));
       }
       if (decision.kind === TESTABILITY_DECISION.HARDENING) {

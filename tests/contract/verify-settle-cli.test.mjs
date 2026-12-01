@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,8 @@ import {
   normalizeTurnResult,
   startStandaloneWorkflow,
 } from '../../src/index.mjs';
+import { invoke, workspace } from '../fixtures/public-transport.mjs';
+import { obsoleteOrdinaryRed, recoveryReplayTurn, standaloneSnapshot } from '../fixtures/workflow-reconciliation.mjs';
 
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.resolve(testDirectory, '../../bin/rex-harness.mjs');
@@ -147,4 +149,32 @@ test('settle CLI journals an accepted settlement and exits 0; rejection exits 1'
     assert.equal(rejectedExit, 1);
     assert.equal(JSON.parse(rejectOutput).settlement.decision, 'rejected');
   });
+});
+
+test('settle JSON CLI rejects a recovery-consumed material token after public JSON rollback', (t) => {
+  const rootDir = workspace(t);
+  const fixture = obsoleteOrdinaryRed(rootDir);
+  const commandToken = fixture.workflow.currentCommand.executionToken;
+  invoke(rootDir, 'workflow.reconcile', { workItemKey: 'reconciliation', commandToken });
+  invoke(rootDir, 'workflow.persist', { workflow: fixture.workflow });
+  const before = standaloneSnapshot(rootDir);
+  const result = spawnSync(process.execPath, [cliPath, 'settle', '--root', rootDir], {
+    encoding: 'utf8', input: JSON.stringify(recoveryReplayTurn(fixture)), timeout: 30_000,
+  });
+  assert.equal(result.signal, null);
+  assert.equal(result.stderr, '');
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.settlement.decision, 'rejected');
+  assert.equal(report.settlement.reason, 'recovery_command_token_consumed');
+  assert.deepEqual(report.workflow, fixture.workflow);
+  const after = standaloneSnapshot(rootDir);
+  const journal = after['settlements/historical-workflow.ndjson'];
+  const rows = journal.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].decision, 'rejected');
+  assert.equal(rows[0].reason, 'recovery_command_token_consumed');
+  assert.equal(journal.includes(commandToken), false);
+  delete after['settlements/historical-workflow.ndjson'];
+  assert.deepEqual(after, before);
 });

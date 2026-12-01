@@ -69,6 +69,7 @@ export {
   advanceSoftwareWorkflow,
   assertSoftwareWorkflowCommandContract,
   expectedScenarioCommandForWorkflow,
+  reconcileSoftwareWorkflow,
   startSoftwareWorkflow,
 } from './workflows/software-workflow-runtime.mjs';
 export {
@@ -103,6 +104,7 @@ export { measureReverseDependencyEdges, parseLayerDeclaration, resolveLayer } fr
 export {
   presentStandaloneWorkflow,
   readStandaloneWorkflow,
+  reconcileStandaloneWorkflow,
   findStandaloneWorkflow,
   persistStandaloneWorkflow,
   captureStandaloneExecutionReceipt,

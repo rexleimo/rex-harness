@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { runDoctorArgs } from '../src/cli/doctor.mjs';
+import { runApi } from '../src/cli/api.mjs';
 import { runEvidence } from '../src/cli/evidence.mjs';
 import { explainFacts } from '../src/cli/explain.mjs';
 import { runInit } from '../src/cli/init.mjs';
@@ -17,7 +18,10 @@ const [command = 'help', ...args] = process.argv.slice(2);
 
 try {
   let result;
-  if (command === 'doctor') {
+  if (command === 'api') {
+    result = await runApi(args);
+    process.exitCode = result.ok ? 0 : 1;
+  } else if (command === 'doctor') {
     result = runDoctorArgs(args);
     process.exitCode = result.status === 'ready' ? 0 : 1;
   } else if (command === 'init') {
@@ -48,10 +52,10 @@ try {
     process.exitCode = result.settlement?.decision === 'accepted' ? 0 : 1;
   } else {
     result = {
-      usage: 'rex-harness <doctor|init|explain|start|status|evidence|receipt|verify|settle|resume>',
+      usage: 'rex-harness <api|doctor|init|explain|start|status|evidence|receipt|verify|settle|resume|standards>',
     };
   }
-  console.log(JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(result, null, command === 'api' ? undefined : 2));
 } catch (error) {
   console.error(JSON.stringify({
     schemaVersion: 1,

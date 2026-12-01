@@ -12,6 +12,8 @@ import {
   settleStandaloneTurn,
   startStandaloneWorkflow,
 } from '../../src/index.mjs';
+import { workspace } from '../fixtures/public-transport.mjs';
+import { recoveryReplayTurn, rollbackRecoveredWorkflow, standaloneSnapshot } from '../fixtures/workflow-reconciliation.mjs';
 
 async function withRoot(prefix, run) {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), prefix));
@@ -220,6 +222,27 @@ test('settlement survives a state-rollback replay (load-bearing gate regression)
     const rows = readStandaloneSettlements({ rootDir, workflowActivationId: started.workflow.workflowActivationId });
     assert.equal(rows.filter((row) => row.decision === 'accepted').length, 1, 'exactly one accepted settlement');
   });
+});
+
+test('material settlement rejects a recovery-consumed token after workflow JSON rollback and appends only rejection', (t) => {
+  const rootDir = workspace(t);
+  const fixture = rollbackRecoveredWorkflow(rootDir);
+  const turn = recoveryReplayTurn(fixture);
+  const before = standaloneSnapshot(rootDir);
+  const result = settleStandaloneTurn({ rootDir, turnResult: turn });
+  assert.equal(result.settlement.decision, 'rejected');
+  assert.equal(result.settlement.reason, 'recovery_command_token_consumed');
+  assert.deepEqual(result.workflow, fixture.workflow);
+  const rows = readStandaloneSettlements({ rootDir, workflowActivationId: fixture.workflow.workflowActivationId });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].decision, 'rejected');
+  assert.equal(rows[0].reason, 'recovery_command_token_consumed');
+  assert.equal(rows[0].effectRef, turn.effectRef);
+  const after = standaloneSnapshot(rootDir);
+  const journal = after['settlements/historical-workflow.ndjson'];
+  delete after['settlements/historical-workflow.ndjson'];
+  assert.equal(journal.includes(turn.commandToken), false);
+  assert.deepEqual(after, before, 'only a rejection row may be added; workflow and recovery/evidence journal remain identical');
 });
 
 test('bypass turns cannot settle material outcomes but may settle blocked reports', async () => {

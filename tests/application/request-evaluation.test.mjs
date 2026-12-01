@@ -162,6 +162,22 @@ test('confirmed high-risk test scope upgrades baseline TDD to strict TDD', () =>
   assert.equal(result.decision.capabilityId, CAPABILITY.TESTING_STRICT_TDD);
 });
 
+for (const completed of [CAPABILITY.TESTING_TDD, CAPABILITY.TESTING_STRICT_TDD]) {
+  test(`completed ${completed} retires its RED candidate and continues to review`, () => {
+    const result = evaluateSoftwareRequest({
+      explicitIntent: 'implement',
+      observations: [{ kind: OBSERVATION.HIGH_RISK_BOUNDARY, evidenceRefs: ['risk:completed-scenario'] }],
+      completedCapabilities: [CAPABILITY.TESTING_DESIGN, completed],
+      testabilityDecision: honestRedDecision(),
+    });
+
+    assert.equal(result.facts.some(fact => fact.kind === FACT.HONEST_RED_CANDIDATE), false);
+    assert.ok(result.facts.some(fact => fact.kind === FACT.DIFF_READY));
+    assert.equal(result.decision.capabilityId, CAPABILITY.REVIEW_STANDARDS_SPEC);
+    assert.ok(result.decision.evidenceRefs.includes(`activation:${completed}:completed`));
+  });
+}
+
 test('新构造声明触发 rex 最小构造门', () => {
   const result = evaluateSoftwareRequest({
     message: '实现一个新的支付模块。',

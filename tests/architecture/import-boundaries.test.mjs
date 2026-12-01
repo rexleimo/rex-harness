@@ -57,3 +57,42 @@ test('the capability pack belongs to the standalone kernel, not the AIOS project
   const manifest = await readFile(path.join(SRC_ROOT, 'aios', 'manifest.mjs'), 'utf8');
   assert.doesNotMatch(manifest, /capabilities\/|providers\//u);
 });
+
+test('JSON transport uses only public JS operations and stays outside the public export graph', async () => {
+  const apiRoot = path.join(SRC_ROOT, 'api');
+  const entries = await readdir(apiRoot);
+  assert.ok(entries.length <= 8);
+  for (const file of await sourceFiles(apiRoot)) {
+    const source = await readFile(file, 'utf8');
+    assert.ok(source.split('\n').length <= 400, path.basename(file));
+    const imports = [...source.matchAll(/from\s+['"]([^'"]+)['"]/gu)].map((match) => match[1]);
+    for (const specifier of imports) {
+      assert.ok(specifier.startsWith('./') || specifier === '../index.mjs', `${file}: ${specifier}`);
+    }
+    assert.doesNotMatch(source, /\.aios\/|scripts\/lib\/|modelcontextprotocol|child_process/u);
+  }
+  const index = await readFile(path.join(SRC_ROOT, 'index.mjs'), 'utf8');
+  assert.doesNotMatch(index, /['"]\.\/api\//u, 'transport must not create an index import cycle');
+  const dispatch = await readFile(path.join(apiRoot, 'dispatch.mjs'), 'utf8');
+  assert.doesNotMatch(dispatch, /import\s*\(|\beval\s*\(|new Function/u);
+});
+
+test('workflow reconciliation shares the single continuation owner and standalone owns all state paths', async () => {
+  for (const directory of ['workflows', 'standalone']) {
+    assert.ok((await readdir(path.join(SRC_ROOT, directory))).length <= 8, directory);
+    for (const file of await sourceFiles(path.join(SRC_ROOT, directory))) {
+      assert.ok((await readFile(file, 'utf8')).split('\n').length <= 400, path.basename(file));
+    }
+  }
+  const runtime = await readFile(path.join(SRC_ROOT, 'workflows/software-workflow-runtime.mjs'), 'utf8');
+  assert.equal([...runtime.matchAll(/function selectNextWorkflow\(/gu)].length, 1);
+  assert.match(runtime, /selectNextWorkflow\(workflow, options\)/u);
+  assert.match(runtime, /selectNextWorkflow\(completedWorkflow,/u);
+  const recovery = await readFile(path.join(SRC_ROOT, 'workflows/workflow-reconciliation.mjs'), 'utf8');
+  assert.doesNotMatch(recovery, /evaluateSoftwareRequest|startActivation|createWorkflowState|\.rex-harness/u);
+  const standalone = await readFile(path.join(SRC_ROOT, 'standalone/store.mjs'), 'utf8');
+  assert.doesNotMatch(standalone, /from ['"]\.\.\/index\.mjs|path\.join|\.rex-harness/u);
+  const dispatch = await readFile(path.join(SRC_ROOT, 'api/dispatch.mjs'), 'utf8');
+  assert.match(dispatch, /'workflow.reconcile'/u);
+  assert.doesNotMatch(dispatch, /\.rex-harness|sealCurrentCommand|evaluateNext|startCapability/u);
+});
