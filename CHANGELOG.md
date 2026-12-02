@@ -2,11 +2,11 @@
 
 本文件记录 `rex-harness` 独立产品的公开变化。版本遵循 Semantic Versioning。
 
-## [Unreleased]
+## [1.1.0] - 2026-12-02
 
 ### Added
 
-- Public one-shot `rex-harness api --root <workspace>` JSON transport calls an explicit allowlist of existing public JS operations. Schema version 1 covers request evaluation, software and standalone workflows, expected scenario commands, activation creation/current commands, evidence and typed artifacts, receipt-bound delivery, serializable manifests/catalogs, custom-root projections, project standards config and measurements with explicit Map/Date forms. Activation advancement stays outside the transport. Requests are bounded to 8 MiB and responses to 16 MiB; failures produce one JSON stdout envelope and exit 1 without echoing domain input values. Existing CLI commands and JS exports remain compatible. This additive public surface warrants a minor version at the next release; no version, tag or publication is performed here.
+- Public one-shot `rex-harness api --root <workspace>` JSON transport calls an explicit allowlist of existing public JS operations. Schema version 1 covers request evaluation, software and standalone workflows, expected scenario commands, activation creation/current commands, evidence and typed artifacts, receipt-bound delivery, serializable manifests/catalogs, custom-root projections, project standards config and measurements with explicit Map/Date forms. Activation advancement stays outside the transport. Requests are bounded to 8 MiB and responses to 16 MiB; failures produce one JSON stdout envelope and exit 1 without echoing domain input values. Existing CLI commands and JS exports remain compatible.
 
 ### Fixed
 
