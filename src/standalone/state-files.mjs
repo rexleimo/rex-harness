@@ -19,6 +19,7 @@ export function statePaths(rootDir) {
     evidence: path.join(stateRoot, 'evidence'),
     receipts: path.join(stateRoot, 'receipts'),
     settlements: path.join(stateRoot, 'settlements'),
+    reviewSnapshots: path.join(stateRoot, 'review-snapshots'),
   });
 }
 
@@ -50,10 +51,10 @@ export function settlementFile(paths, workflowActivationId) {
   return path.join(paths.settlements, `${safeId(workflowActivationId, 'workflowActivationId')}.ndjson`);
 }
 
-export function atomicWriteJson(target, value) {
+export function atomicWriteJson(target, value, { mode } = {}) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode });
   fs.renameSync(temporary, target);
 }
 

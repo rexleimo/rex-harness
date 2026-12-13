@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { mergeEvidence } from '../domain/evidence.mjs';
 import { submitStandaloneEvidence } from '../standalone/store.mjs';
 import {
   booleanOption,
@@ -59,7 +60,7 @@ export function runEvidence(args, { cwd = process.cwd() } = {}) {
     rootDir,
     activationId: option(options, 'activation', { required: true }),
     commandToken: option(options, 'command-token', { required: true }),
-    evidence: evidenceOptions(options),
+    evidence: mergeEvidence([], evidenceOptions(options)),
     testabilityDecision: readDecisionFile(options, rootDir, 'testability-file'),
     requirementsDecision: readDecisionFile(options, rootDir, 'requirements-file'),
   });

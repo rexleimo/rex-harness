@@ -7,10 +7,11 @@ import {
   normalizeTestabilityDecision, normalizeWayfinderArtifact, persistStandaloneWorkflow,
   readStandaloneWorkflow, reconcileStandaloneWorkflow, rexNativeProviderBindings, startActivation, startLongRunningDelivery, startSoftwareWorkflow,
   startStandaloneWorkflow, submitStandaloneEvidence, toAiosManifest, validateCommandEvidence,
+  prepareReviewSnapshot, readReviewSnapshot, standaloneEvidenceResolvers,
 } from '../index.mjs';
 import { measureStandards } from './standards.mjs';
 import { decodeDate, object, transportError } from './value-codec.mjs';
-import { receiptOptions, workflowOptions } from './workflow-options.mjs';
+import { workflowOptions } from './workflow-options.mjs';
 
 const START_KEYS = ['workflowActivationId', 'workItemKey', 'request', 'decision', 'evaluation', 'profile', 'providerBindings'];
 const ADVANCE_KEYS = ['providerBindings', 'testabilityDecision', 'requirementsDecision'];
@@ -24,6 +25,15 @@ const NORMALIZERS = Object.freeze({
 
 // 中文注释：操作表是协议闭集，不把 JSON 的名字解释成任意 JS export 或可执行回调。
 const OPERATIONS = Object.freeze({
+  'review.snapshot.prepare': (params, rootDir) => {
+    object(params, ['declaration', 'dryRun']);
+    object(params.declaration, ['scope', 'target', 'base', 'parent', 'spec'], 'review declaration');
+    return prepareReviewSnapshot({ ...params, rootDir });
+  },
+  'review.snapshot.read': (params, rootDir) => {
+    object(params, ['ref']);
+    return readReviewSnapshot({ ...params, rootDir });
+  },
   'request.evaluate': (params) => {
     object(params, ['request']);
     object(params.request, ['message', 'explicitIntent', 'observations', 'completedCapabilities',
@@ -77,7 +87,7 @@ const OPERATIONS = Object.freeze({
   'evidence.validate': (params, rootDir) => {
     object(params, ['command', 'evidence', 'expectedScenarioCommand']);
     return validateCommandEvidence(params.command, params.evidence, {
-      ...receiptOptions(rootDir), expectedScenarioCommand: params.expectedScenarioCommand,
+      ...standaloneEvidenceResolvers(rootDir), expectedScenarioCommand: params.expectedScenarioCommand,
     });
   },
   'artifact.normalize': (params) => {
@@ -90,11 +100,11 @@ const OPERATIONS = Object.freeze({
   'delivery.start': (params, rootDir) => {
     object(params, ['input']);
     object(params.input, ['workItemKey', 'baseline', 'features', 'retryPolicy'], 'delivery input');
-    return startLongRunningDelivery(params.input, receiptOptions(rootDir));
+    return startLongRunningDelivery(params.input, standaloneEvidenceResolvers(rootDir));
   },
   'delivery.advance': (params, rootDir) => {
     object(params, ['ledger', 'evidence']);
-    return advanceLongRunningDelivery(params.ledger, params.evidence, receiptOptions(rootDir));
+    return advanceLongRunningDelivery(params.ledger, params.evidence, standaloneEvidenceResolvers(rootDir));
   },
   'manifest.get': (params) => {
     object(params, ['profile']);

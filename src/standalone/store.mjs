@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
 import { validateCommandEvidence } from '../application/validate-command-evidence.mjs';
+import { deliveryReview, resolveReviewInput, readReviewVerdict } from './review-snapshot.mjs';
 import { TURN_SETTLEMENT_KIND, deriveEffectRef, isMaterialTurnResult, normalizeTurnResult } from '../domain/turn-contract.mjs';
 import { advanceSoftwareWorkflow, reconcileSoftwareWorkflow, startSoftwareWorkflow } from '../workflows/software-workflow-runtime.mjs';
-import { resolveStandaloneExecutionReceipt } from './execution-receipts.mjs';
+import { resolveStandaloneExecutionReceipt, verifiedExecution } from './execution-receipts.mjs';
 import { authorizeStandaloneCommand } from './command-authorization.mjs';
 import {
   appendEvidence, appendJournal, listWorkflows, observedAt, readByWorkItem, readByWorkflowId,
@@ -12,6 +13,17 @@ import {
 } from './state-files.mjs';
 
 export { captureStandaloneExecutionReceipt, resolveStandaloneExecutionReceipt } from './execution-receipts.mjs';
+
+// 预检、提交和结算必须从同一个工作区解析同一组证据。
+export function standaloneEvidenceResolvers(rootDir) {
+  return {
+    resolveReceipt: (ref) => resolveStandaloneExecutionReceipt({ rootDir, ref }),
+    delivery: deliveryReview(rootDir),
+    resolveReviewVerdict: (activationId) => readReviewVerdict(rootDir, activationId),
+    resolveReviewSnapshot: (ref) => resolveReviewInput(rootDir, ref),
+    verifyReviewExecution: (id, snapshot) => verifiedExecution(statePaths(rootDir), id, snapshot, {}),
+  };
+}
 
 export function presentStandaloneWorkflow(workflow, {
   stateRoot, outcome = 'status', blockedReason = undefined, missingEvidence = [],
@@ -47,7 +59,7 @@ export function startStandaloneWorkflow({
   }
   const workflow = sealCurrentCommand(startSoftwareWorkflow({
     workflowActivationId, workItemKey, request, decision, evaluation, createActivationId, profile, now,
-    resolveReceipt: (ref) => resolveStandaloneExecutionReceipt({ rootDir: paths.root, ref }),
+    ...standaloneEvidenceResolvers(paths.root),
   }));
   writeWorkflow(paths, workflow);
   return presentStandaloneWorkflow(workflow, { stateRoot: paths.stateRoot, outcome: 'started' });
@@ -103,7 +115,7 @@ export function reconcileStandaloneWorkflow({
   if (!authorization.authorized) throw new Error(authorization.message);
   const result = reconcileSoftwareWorkflow(workflow, {
     now,
-    resolveReceipt: (ref) => resolveStandaloneExecutionReceipt({ rootDir: paths.root, ref }),
+    ...standaloneEvidenceResolvers(paths.root),
   });
   if (result.outcome === 'unchanged') {
     return Object.freeze({ ...presentStandaloneWorkflow(workflow, { stateRoot: paths.stateRoot, outcome: 'unchanged' }), reconciliation: null });
@@ -130,6 +142,7 @@ export function reconcileStandaloneWorkflow({
 
 export function submitStandaloneEvidence({
   rootDir = process.cwd(), activationId, commandToken, evidence = [], testabilityDecision, requirementsDecision, now = new Date(),
+  implementationAcceptance,
 } = {}) {
   const paths = statePaths(rootDir);
   const workflow = listWorkflows(paths).find((candidate) => candidate.currentActivation?.activationId === text(activationId));
@@ -137,12 +150,21 @@ export function submitStandaloneEvidence({
   const command = workflow.currentCommand;
   const authorization = authorizeStandaloneCommand(paths, workflow, commandToken);
   if (!authorization.authorized) throw new Error(authorization.message);
-  const resolveReceipt = (ref) => resolveStandaloneExecutionReceipt({ rootDir: paths.root, ref });
-  const normalizedEvidence = validateCommandEvidence(command, evidence, { resolveReceipt });
-  const advanced = advanceSoftwareWorkflow(workflow, normalizedEvidence, { now, testabilityDecision, requirementsDecision, resolveReceipt });
+  const resolvers = standaloneEvidenceResolvers(paths.root);
+  // 相同提交的契约检查与状态推进只解析一次。不同提交绝不共享工作区读数。
+  const resolve = resolvers.resolveReviewSnapshot;
+  const snapshots = new Map();
+  resolvers.resolveReviewSnapshot = ref => {
+    if (!snapshots.has(ref)) snapshots.set(ref, resolve(ref));
+    return snapshots.get(ref);
+  };
+  const normalizedEvidence = validateCommandEvidence(command, evidence, resolvers);
+  const advanced = advanceSoftwareWorkflow(workflow, normalizedEvidence, {
+    now, testabilityDecision, requirementsDecision, implementationAcceptance, ...resolvers,
+  });
   // 中文注释：显式拒绝保留 Command，接受才旋转 token。
   const sealedWorkflow = advanced.blockedReason === undefined ? sealCurrentCommand(advanced.workflow) : advanced.workflow;
-  writeWorkflow(paths, sealedWorkflow);
+  writeWorkflow(paths, sealedWorkflow, { expectedStatus: workflow.status, expectedCommandToken: commandToken });
   appendEvidence(paths, workflow, command, normalizedEvidence, now);
   return presentStandaloneWorkflow(sealedWorkflow, {
     stateRoot: paths.stateRoot, outcome: advanced.outcome, blockedReason: advanced.blockedReason, missingEvidence: advanced.missingEvidence,
@@ -229,15 +251,15 @@ export function settleStandaloneTurn({ rootDir = process.cwd(), turnResult, now 
     appendSettlementRow(paths, row);
     return settlementResult(workflow, paths, row, {});
   }
-  const resolveReceipt = (ref) => resolveStandaloneExecutionReceipt({ rootDir: paths.root, ref });
+  const resolvers = standaloneEvidenceResolvers(paths.root);
   let normalizedEvidence;
   try {
-    normalizedEvidence = validateCommandEvidence(command, envelope.evidence, { resolveReceipt });
+    normalizedEvidence = validateCommandEvidence(command, envelope.evidence, resolvers);
   } catch (error) {
     const row = settlementRejection(paths, envelope, `evidence_invalid: ${error.message}`, now);
     return settlementResult(workflow, paths, row, {});
   }
-  const advanced = advanceSoftwareWorkflow(workflow, normalizedEvidence, { now, resolveReceipt });
+  const advanced = advanceSoftwareWorkflow(workflow, normalizedEvidence, { now, ...resolvers });
   if (advanced.blockedReason !== undefined) {
     const row = settlementRejection(paths, envelope, `advance_blocked: ${advanced.blockedReason}`, now);
     return settlementResult(workflow, paths, row, { blockedReason: advanced.blockedReason, missingEvidence: advanced.missingEvidence });

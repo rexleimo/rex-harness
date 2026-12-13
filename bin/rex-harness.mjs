@@ -6,6 +6,8 @@ import { runEvidence } from '../src/cli/evidence.mjs';
 import { explainFacts } from '../src/cli/explain.mjs';
 import { runInit } from '../src/cli/init.mjs';
 import { runReceipt } from '../src/cli/receipt.mjs';
+import { option, parseOptions, rootOption } from '../src/cli/options.mjs';
+import { readReviewSnapshot } from '../src/standalone/review-snapshot.mjs';
 import { runStandardsArgs } from '../src/cli/standards.mjs';
 import { runStart } from '../src/cli/start.mjs';
 import { runResume, runStatus } from '../src/cli/status.mjs';
@@ -42,6 +44,9 @@ try {
     result = runEvidence(args);
   } else if (command === 'receipt') {
     result = runReceipt(args);
+  } else if (command === 'review-input') {
+    const options = parseOptions(args);
+    result = readReviewSnapshot({ rootDir: rootOption(options, process.cwd()), ref: option(options, 'ref', { required: true }) });
   } else if (command === 'verify') {
     // 独立 validator：exit 0 才允许结算；拒绝也是 typed JSON（stderr 不用）。
     result = runVerify(args);
@@ -52,7 +57,7 @@ try {
     process.exitCode = result.settlement?.decision === 'accepted' ? 0 : 1;
   } else {
     result = {
-      usage: 'rex-harness <api|doctor|init|explain|start|status|evidence|receipt|verify|settle|resume|standards>',
+      usage: 'rex-harness <api|doctor|init|explain|start|status|evidence|receipt|verify|settle|resume|standards|review-input>',
     };
   }
   console.log(JSON.stringify(result, null, command === 'api' ? undefined : 2));

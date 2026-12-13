@@ -1,9 +1,5 @@
-import { resolveStandaloneExecutionReceipt } from '../index.mjs';
+import { standaloneEvidenceResolvers } from '../index.mjs';
 import { decodeDate, object, transportError } from './value-codec.mjs';
-
-export function receiptOptions(rootDir) {
-  return { resolveReceipt: (ref) => resolveStandaloneExecutionReceipt({ rootDir, ref }) };
-}
 
 export function workflowOptions(value, rootDir, keys) {
   object(value, [...keys, 'activationIds', 'now'], 'workflow options');
@@ -22,5 +18,5 @@ export function workflowOptions(value, rootDir, keys) {
       return ids[index++];
     };
   }
-  return { ...options, ...receiptOptions(rootDir) };
+  return { ...options, ...standaloneEvidenceResolvers(rootDir) };
 }

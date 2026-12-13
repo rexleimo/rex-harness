@@ -1,9 +1,9 @@
 import { advanceActivation } from '../application/advance-activation.mjs';
-import { validateCommandEvidence } from '../application/validate-command-evidence.mjs';
+import { validateSubmission } from '../application/validate-command-evidence.mjs';
 import { CAPABILITY } from '../domain/capability-ids.mjs';
 import { TESTABILITY_DECISION } from '../domain/testability-decision.mjs';
 import { resolveRequirementsDecision, requirementsReadinessBlocker } from './requirements-boundary.mjs';
-import { createWorkflowState, evaluateNext, startCapability, timestamp } from './software-workflow-state.mjs';
+import { createWorkflowState, deliveryBaseline, evaluateNext, startCapability, timestamp } from './software-workflow-state.mjs';
 import { commandContract, expectedScenarioCommandForWorkflow, isRequirementsStage, isTestabilityStage, resolveTestabilityDecision } from './workflow-evidence.mjs';
 import { assertObsoleteOrdinaryRed } from './workflow-reconciliation.mjs';
 
@@ -15,9 +15,21 @@ export function assertSoftwareWorkflowCommandContract(workflow) {
 }
 
 /** Capability 完成后的选择与历史恢复共享这个唯一续转入口。 */
-function selectNextWorkflow(workflow, { providerBindings = [], createActivationId, now = new Date() } = {}) {
-  const evaluated = evaluateNext(workflow.request, workflow.completedCapabilities, workflow.profile,
+function selectNextWorkflow(workflow, { providerBindings = [], createActivationId, delivery, now = new Date() } = {}) {
+  let evaluated = evaluateNext(workflow.request, workflow.completedCapabilities, workflow.profile,
     workflow.testabilityDecision, workflow.requirementsDecision);
+  let deliveryBase = deliveryBaseline(workflow.deliveryBase, evaluated.decision, delivery,
+    workflow.requirementsDecision, workflow.workflowActivationId);
+  // 测试设计一经接受，后续实现只能使用同一份测试和验收标准。
+  if (deliveryBase?.requirements && !deliveryBase.designBase && workflow.testabilityDecision) {
+    deliveryBase = delivery.bind(deliveryBase, workflow.testabilityDecision);
+  }
+  if (deliveryBase && evaluated.decision?.capabilityId === CAPABILITY.REVIEW_STANDARDS_SPEC) {
+    if (!delivery) throw new Error('Delivery review requires its workspace');
+    const ref = delivery.finish(deliveryBase, workflow.requirementsDecision, workflow.workflowActivationId);
+    const evidenceRefs = evaluated.decision.evidenceRefs.filter((value) => !value.startsWith('review-snapshot:'));
+    evaluated = { ...evaluated, decision: { ...evaluated.decision, evidenceRefs: [...evidenceRefs, ref] } };
+  }
   const current = startCapability(evaluated.decision, {
     workflowActivationId: workflow.workflowActivationId,
     stepIndex: workflow.activationHistory.length,
@@ -29,7 +41,7 @@ function selectNextWorkflow(workflow, { providerBindings = [], createActivationI
     evaluated,
     current,
     workflow: createWorkflowState({
-      ...workflow,
+      ...workflow, deliveryBase,
       status: current.blockedReason ? 'blocked' : (current.activation ? 'active' : 'completed'),
       currentActivation: current.activation,
       currentCommand: current.command,
@@ -79,6 +91,7 @@ export function reconcileSoftwareWorkflow(workflow, options = {}) {
 /** 当前 Capability 完成后仍由规范 Fact/Capability 选择器计算下一条 Command。 */
 export function advanceSoftwareWorkflow(workflow, evidence = [], {
   providerBindings = [], createActivationId, now = new Date(), testabilityDecision, requirementsDecision, resolveReceipt,
+  resolveReviewSnapshot, resolveReviewVerdict, verifyReviewExecution, delivery, implementationAcceptance,
 } = {}) {
   if (workflow?.kind !== 'rex.software-workflow-activation.v1') {
     throw new TypeError('advanceSoftwareWorkflow requires a rex software workflow activation');
@@ -105,9 +118,11 @@ export function advanceSoftwareWorkflow(workflow, evidence = [], {
     });
   }
   const scenarioCommand = expectedScenarioCommandForWorkflow(workflow);
-  let normalizedEvidence;
+  let normalizedEvidence, reviewVerdict;
   try {
-    normalizedEvidence = validateCommandEvidence(workflow.currentCommand, evidence, { resolveReceipt, expectedScenarioCommand: scenarioCommand });
+    ({ evidence: normalizedEvidence, reviewVerdict } = validateSubmission(workflow.currentCommand, evidence, {
+      resolveReceipt, resolveReviewSnapshot, resolveReviewVerdict, verifyReviewExecution, expectedScenarioCommand: scenarioCommand,
+    }));
   } catch {
     return Object.freeze({
       outcome: 'blocked', blockedReason: 'evidence-invalid', workflow,
@@ -150,13 +165,22 @@ export function advanceSoftwareWorkflow(workflow, evidence = [], {
     });
   }
   const completedActivation = capabilityResult.activation;
+  let deliveryBase = workflow.deliveryBase;
+  if (deliveryBase?.requirements && completedActivation.capabilityId === CAPABILITY.IMPLEMENTATION_EXECUTE) {
+    const refs = completedActivation.evidence.filter(item => item.kind === 'focused-tests-pass').flatMap(item => item.refs);
+    const receipt = refs.filter(ref => ref.startsWith('receipt:')).map(ref => resolveReceipt?.(ref))
+      .find(item => item?.exitCode === 0);
+    if (!receipt) throw new Error('Requirements implementation needs a passing focused test receipt');
+    deliveryBase = delivery.bind(deliveryBase, { acceptance: implementationAcceptance, baseline: receipt });
+  }
   const completedCapabilities = [...new Set([...workflow.completedCapabilities, completedActivation.capabilityId])];
   const activationHistory = [...workflow.activationHistory, completedActivation];
   const nextTestabilityDecision = isTestabilityStage(workflow.currentActivation) ? resolvedTestabilityDecision : workflow.testabilityDecision;
   const nextRequirementsDecision = isRequirementsStage(workflow.currentActivation)
     ? (resolvedRequirementsDecision || workflow.requirementsDecision) : workflow.requirementsDecision;
   const completedWorkflow = {
-    ...workflow, completedCapabilities, activationHistory,
+    ...workflow, deliveryBase, completedCapabilities, activationHistory,
+    ...(reviewVerdict ? { reviewVerdict } : {}),
     testabilityDecision: nextTestabilityDecision, requirementsDecision: nextRequirementsDecision,
   };
   if (nextTestabilityDecision?.kind === TESTABILITY_DECISION.BLOCKED) {
@@ -166,7 +190,7 @@ export function advanceSoftwareWorkflow(workflow, evidence = [], {
       missingEvidence: Object.freeze([]), nextCapability: null,
     });
   }
-  const { evaluated, current, workflow: nextWorkflow } = selectNextWorkflow(completedWorkflow, { providerBindings, createActivationId, now });
+  const { evaluated, current, workflow: nextWorkflow } = selectNextWorkflow(completedWorkflow, { providerBindings, createActivationId, delivery, now });
   return Object.freeze({
     outcome: current.blockedReason ? 'blocked' : 'completed',
     blockedReason: current.blockedReason || undefined,
@@ -174,7 +198,17 @@ export function advanceSoftwareWorkflow(workflow, evidence = [], {
     completedActivation,
     missingEvidence: Object.freeze([]),
     nextCapability: current.activation ? Object.freeze({
-      decision: evaluated.decision, activation: current.activation, command: current.command, promotion: evaluated.promotion,
+      decision: evaluated.decision, activation: current.activation, command: nextWorkflow.currentCommand, promotion: evaluated.promotion,
     }) : null,
   });
+}
+
+// 驳回、撤回和被新快照取代都关闭当前审查，不计入已通过的能力。
+export function closeUnacceptedReview(workflow, reason, now = new Date()) {
+  if (workflow.status !== 'active' || workflow.currentCommand?.capabilityId !== CAPABILITY.REVIEW_STANDARDS_SPEC
+      || !['changes-requested', 'withdrawn', 'superseded'].includes(reason)) {
+    throw new Error('Expected an active review and an explicit return reason');
+  }
+  return createWorkflowState({ ...workflow, status: 'blocked', blockedReason: reason,
+    currentActivation: null, currentCommand: null, updatedAt: timestamp(now) });
 }

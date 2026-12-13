@@ -80,6 +80,17 @@ export function evaluateNext(request, completedCapabilities, profile, testabilit
   });
 }
 
+const DELIVERY_PHASES = new Set([
+  CAPABILITY.TESTING_DESIGN, CAPABILITY.IMPLEMENTATION_EXECUTE, CAPABILITY.TESTING_TDD,
+  CAPABILITY.TESTING_STRICT_TDD, CAPABILITY.TESTING_HARDENING,
+]);
+
+// 在首次写入前冻结一次。后续阶段、恢复和专审都继承同一基线。
+export function deliveryBaseline(previous, decision, delivery, requirements, workflowActivationId) {
+  if (previous !== undefined || !delivery || decision?.blocked || !DELIVERY_PHASES.has(decision?.capabilityId)) return previous;
+  return delivery.begin(requirements, workflowActivationId);
+}
+
 export function startCapability(decision, { workflowActivationId, stepIndex, profile, providerBindings, createActivationId }) {
   if (!decision || decision.blocked) {
     return Object.freeze({ activation: null, command: null, blockedReason: decision?.blockedReason || '' });
@@ -93,7 +104,7 @@ export function startCapability(decision, { workflowActivationId, stepIndex, pro
 export function createWorkflowState({
   workflowActivationId, workItemKey, request, profile, status, completedCapabilities, activationHistory,
   currentActivation, currentCommand, facts, promotion, blockedReason = '', testabilityDecision,
-  requirementsDecision, createdAt, updatedAt,
+  requirementsDecision, createdAt, updatedAt, deliveryBase, reviewVerdict,
 }) {
   return Object.freeze({
     schemaVersion: 1,
@@ -107,10 +118,13 @@ export function createWorkflowState({
     stepIndex: activationHistory.length,
     phaseId: phaseForCapability(currentActivation?.capabilityId),
     currentCapabilityId: currentActivation?.capabilityId || '',
+    ...(deliveryBase ? { deliveryBase } : {}),
+    ...(reviewVerdict ? { reviewVerdict } : {}),
     completedCapabilities: Object.freeze([...completedCapabilities]),
     activationHistory: Object.freeze([...activationHistory]),
     currentActivation,
-    currentCommand,
+    currentCommand: currentCommand && deliveryBase?.requirements
+      ? Object.freeze({ ...currentCommand, requirements: deliveryBase.requirements }) : currentCommand,
     facts: Object.freeze([...(facts || [])]),
     promotion: promotion || null,
     blockedReason: text(blockedReason),
@@ -125,7 +139,7 @@ export function createWorkflowState({
 /** 创建当前一条 Command；不启动模型，也不依赖宿主生命周期。 */
 export function startSoftwareWorkflow({
   workflowActivationId = randomUUID(), workItemKey = '', request = {}, decision = null, evaluation = null,
-  profile = 'default', providerBindings = [], createActivationId, resolveReceipt, now = new Date(),
+  profile = 'default', providerBindings = [], createActivationId, resolveReceipt, delivery, now = new Date(),
 } = {}) {
   const id = text(workflowActivationId);
   if (!id) throw new TypeError('software workflow requires workflowActivationId');
@@ -156,6 +170,7 @@ export function startSoftwareWorkflow({
     workflowActivationId: id,
     workItemKey: text(workItemKey),
     request: normalizedRequest,
+    deliveryBase: deliveryBaseline(undefined, evaluated.decision, delivery, evaluated.requirementsDecision, id),
     profile,
     status: current.blockedReason ? 'blocked' : (current.activation ? 'active' : 'completed'),
     completedCapabilities: [],

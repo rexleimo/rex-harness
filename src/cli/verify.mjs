@@ -4,7 +4,7 @@ import { deriveEffectRef, MATERIAL_TURN_OUTCOMES, normalizeTurnResult } from '..
 import {
   readStandaloneSettlements,
   readStandaloneWorkflow,
-  resolveStandaloneExecutionReceipt,
+  standaloneEvidenceResolvers,
 } from '../standalone/store.mjs';
 import {
   parseOptions,
@@ -57,9 +57,7 @@ export function runVerify(args, { cwd = process.cwd() } = {}) {
 
   if (rejections.length === 0 && MATERIAL_TURN_OUTCOMES.includes(envelope.outcome)) {
     try {
-      validateCommandEvidence(command, envelope.evidence, {
-        resolveReceipt: (ref) => resolveStandaloneExecutionReceipt({ rootDir, ref }),
-      });
+      validateCommandEvidence(command, envelope.evidence, standaloneEvidenceResolvers(rootDir));
     } catch (error) {
       rejections.push(`evidence_invalid: ${error.message}`);
     }

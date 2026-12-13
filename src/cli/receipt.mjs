@@ -1,6 +1,6 @@
 import { captureStandaloneExecutionReceipt } from '../standalone/store.mjs';
 import {
-  parseOptions,
+  option, parseOptions,
   rootOption,
 } from './options.mjs';
 
@@ -19,6 +19,7 @@ export function runReceipt(args, { cwd = process.cwd() } = {}) {
   const options = parseOptions(optionArgs);
   const result = captureStandaloneExecutionReceipt({
     rootDir: rootOption(options, cwd),
+    reviewActivationId: option(options, 'review-activation'),
     executable: command[0],
     args: command.slice(1),
   });

@@ -40,6 +40,10 @@ export function commandContract(workflow) {
     if (command[field] !== activation[field]) throw new Error(`current Command ${field} does not match current Activation`);
   }
   if (command.type !== 'provider.invoke') throw new Error('current Command has an invalid type');
+  if (activation.capabilityId === CAPABILITY.REVIEW_STANDARDS_SPEC
+    && JSON.stringify(activation.triggerEvidenceRefs) !== JSON.stringify(command.triggerEvidenceRefs)) {
+    throw new Error('Review Command references do not match the activation');
+  }
   const expectedKinds = new Set();
   for (const item of stage.requiredEvidence) {
     if (item && typeof item === 'object' && Array.isArray(item.anyOf)) {

@@ -1,3 +1,4 @@
+import { normalizeAcceptanceTests } from './requirements-decision.mjs';
 import {
   assertExecutionReceiptMatchesCommand,
   executionReceiptRef,
@@ -59,10 +60,12 @@ export function normalizeTestabilityDecision(value) {
   }
   const kind = text(value.kind, 'kind');
   const decisionRef = ref(value.decisionRef, 'decisionRef');
+  const mapping = value.acceptance === undefined ? {} : { acceptance: normalizeAcceptanceTests(value.acceptance) };
   if (kind === TESTABILITY_DECISION.BEHAVIOR_DELTA) {
     return Object.freeze({
       kind,
       decisionRef,
+      ...mapping,
       redCandidate: normalizeScenario(value.redCandidate, {
         label: 'redCandidate',
         requiresFailureReason: true,
@@ -73,6 +76,7 @@ export function normalizeTestabilityDecision(value) {
     return Object.freeze({
       kind,
       decisionRef,
+      ...mapping,
       baseline: normalizeScenario(value.baseline, { label: 'baseline' }),
     });
   }

@@ -1,5 +1,6 @@
 function compactCommand(command) {
   if (!command) return null;
+  const refs = command.triggerEvidenceRefs || [];
   return Object.freeze({
     activationId: command.activationId,
     commandToken: command.executionToken,
@@ -9,7 +10,11 @@ function compactCommand(command) {
     instructionsRef: command.provider?.instructionsRef,
     stageId: command.stageId,
     objective: command.objective,
+    ...(command.review ? { review: command.review } : {}),
+    ...(command.requirements ? { requirements: command.requirements } : {}),
     expectedEvidence: Object.freeze([...(command.expectedEvidence || [])]),
+    ...(refs.some((ref) => ref.startsWith('review-snapshot:'))
+      ? { triggerEvidenceRefs: Object.freeze([...refs]) } : {}),
   });
 }
 

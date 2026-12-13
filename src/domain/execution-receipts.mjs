@@ -62,6 +62,7 @@ export function normalizeExecutionReceipt(value) {
     receiptId,
     command: normalizeExecutionCommand(value.command, { label: 'execution receipt command' }),
     exitCode,
+    ...(value.independentSha256 === undefined ? {} : { independentSha256: text(value.independentSha256, 'independentSha256') }),
     stdoutSha256: text(value.stdoutSha256, 'stdoutSha256'),
     stderrSha256: text(value.stderrSha256, 'stderrSha256'),
     observedAt: text(value.observedAt, 'observedAt'),

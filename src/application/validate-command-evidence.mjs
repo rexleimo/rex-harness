@@ -1,3 +1,5 @@
+import { CAPABILITY } from '../domain/capability-ids.mjs';
+import { verifySnapshotVerdict } from '../domain/review-verdict.mjs';
 import { normalizeEvidence } from '../domain/evidence.mjs';
 import {
   assertExecutionReceiptMatchesCommand,
@@ -11,6 +13,7 @@ const PLACEHOLDER_REF = /artifact-or-command-ref|placeholder|真实存在|todo|t
 // 中文注释：不带 i —— git 的对象 id 只会是小写十六进制，加上 i 等于把 A-F 也放进来，
 // 那还是占位符换了个写法。
 const GIT_OBJECT_REF = /^git:[0-9a-f]{7,40}$/u;
+const isReviewInput = (ref) => ref.startsWith('review-snapshot:');
 const NONZERO_RECEIPT_EVIDENCE = new Set([
   'failing-test-observed',
 ]);
@@ -75,9 +78,16 @@ function requireExpectedReceipt(item) {
  * 公共证据入口只能提交当前 Command 明确要求的类型，并且引用必须带协议前缀。
  * 这让独立 CLI 和 AIOS Adapter 能共享同一组基本证据约束。
  */
-export function validateCommandEvidence(command, evidence = [], {
+export function validateCommandEvidence(command, evidence, options) {
+  return validateSubmission(command, evidence, options).evidence;
+}
+
+export function validateSubmission(command, evidence = [], {
+  resolveReviewVerdict,
+  verifyReviewExecution,
   resolveReceipt,
   expectedScenarioCommand,
+  resolveReviewSnapshot,
 } = {}) {
   if (!Array.isArray(evidence) || evidence.length === 0) {
     throw new TypeError('rex evidence requires a non-empty evidence array');
@@ -85,6 +95,16 @@ export function validateCommandEvidence(command, evidence = [], {
   if (evidence.length > 64) throw new TypeError('rex evidence exceeds 64 evidence items');
 
   const normalized = normalizeEvidence(evidence);
+  const reviewInputs = command?.capabilityId === CAPABILITY.REVIEW_STANDARDS_SPEC
+    ? (command.triggerEvidenceRefs || []).filter(isReviewInput) : [];
+  const reviewInput = reviewInputs[0];
+  if (command?.capabilityId === CAPABILITY.REVIEW_STANDARDS_SPEC && resolveReviewSnapshot && !reviewInput) {
+    throw new Error('Review requires a frozen snapshot. Restart with an explicit review scope');
+  }
+  const snapshot = reviewInput && resolveReviewSnapshot?.(reviewInput);
+  if (reviewInput && (reviewInputs.length !== 1 || snapshot?.ref !== reviewInput || (!snapshot.patch && !snapshot.submodules?.length))) {
+    throw new Error('Current Command requires a verified review snapshot');
+  }
   // expectedEvidence 支持 anyOf 收敛组（如验收标准或假设记录二选一），
   // 展开为可匹配的证据种类集合，同时保持字符串项行为不变。
   const expected = new Set();
@@ -100,6 +120,10 @@ export function validateCommandEvidence(command, evidence = [], {
       throw new Error(`unexpected rex evidence kind for current Command: ${item.kind}`);
     }
     if (item.refs.length > 32) throw new TypeError(`evidence ${item.kind} exceeds 32 refs`);
+    const snapshots = item.refs.filter(isReviewInput);
+    if (reviewInput ? snapshots.length !== 1 || snapshots[0] !== reviewInput : snapshots.length > 0) {
+      throw new Error('Review evidence must reference the snapshot of the current Command');
+    }
     for (const ref of item.refs) {
       if (PLACEHOLDER_REF.test(ref) || !/^[a-z][a-z0-9+.-]*:.+/iu.test(ref)) {
         throw new Error(`evidence ${item.kind} contains an invalid or placeholder ref: ${ref}`);
@@ -110,5 +134,15 @@ export function validateCommandEvidence(command, evidence = [], {
     }
     validateExecutionReceipts(item, resolveReceipt, expectedScenarioCommand);
   }
-  return normalized;
+  const reviewVerdict = snapshot && verifySnapshotVerdict(command, normalized, snapshot, resolveReviewVerdict);
+  if (snapshot?.requirements || (snapshot && command.requirements)) {
+    if (!snapshot.requirements || command.requirements?.digest !== snapshot.requirements.digest
+      || command.requirements.workflowActivationId !== snapshot.requirements.workflowActivationId
+      || !verifyReviewExecution) throw new Error('Review requires the original delivery requirements and test evidence');
+    const proof = verifyReviewExecution(command.activationId, snapshot);
+    if (!proof?.receiptRef || !reviewVerdict.evidenceRefs.includes(proof.receiptRef)) {
+      throw new Error('Review verdict must reference the verified requirements test receipt');
+    }
+  }
+  return { evidence: normalized, reviewVerdict };
 }

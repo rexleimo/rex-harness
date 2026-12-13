@@ -109,8 +109,12 @@ export {
   persistStandaloneWorkflow,
   captureStandaloneExecutionReceipt,
   resolveStandaloneExecutionReceipt,
+  standaloneEvidenceResolvers,
   startStandaloneWorkflow,
   submitStandaloneEvidence,
   settleStandaloneTurn,
   readStandaloneSettlements,
 } from './standalone/store.mjs';
+export { prepareReviewSnapshot, readReviewSnapshot } from './standalone/review-snapshot.mjs';
+export { openSessionReview } from './standalone/session-review.mjs';
+export { observeDelivery } from './standalone/delivery-acceptance.mjs';

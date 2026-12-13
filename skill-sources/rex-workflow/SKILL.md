@@ -21,6 +21,8 @@ description: Use when a Coding Agent needs to start, resume, or complete an evid
 rex-harness start --work-item <key> --message "<用户目标>" --root <project-root>
 ```
 
+用户要求审查时，给 start 传 `--intent review --review-declaration '<JSON>'`。按目标选 `{"scope":"worktree"}`、`{"scope":"commit","target":"…"}` 或 `{"scope":"range","base":"…","target":"…"}`。从开发进入审查时沿用返回的 Command，不重开任务。
+
 继续任务只读取当前状态：
 
 ```bash
@@ -50,7 +52,7 @@ rex-harness resume --work-item <key> --root <project-root>
 3. `providerKind=skill` 时，通过客户端原生 Skill 发现加载 `providerId` 对应的 Skill；`instructionsRef` 是其权威来源引用。
 4. `providerKind=agent` 时，只按 `instructionsRef` 加载本 Skill 的 `references/reviewers.json`，并根据当前风险证据选择恰好一名 Reviewer。没有风险证据时拒绝角色表演。
 5. 只完成 `stageId` 和 `objective` 指定的当前阶段，收集 `expectedEvidence` 要求的真实引用。
-6. 使用当前一次性 token 提交 evidence：
+6. 使用当前一次性 token 提交 evidence。多引用重复传 `--evidence kind=ref`，两项审查证据各带 `command.review` 的 inputRef 和 verdictRef。
 
 ```bash
 rex-harness evidence --activation <activationId> --command-token <commandToken> --evidence <kind>=<protocol:real-ref> --root <project-root>

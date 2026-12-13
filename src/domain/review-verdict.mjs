@@ -18,7 +18,7 @@ function assertObject(value, label) {
 }
 
 function text(value, label) {
-  const normalized = String(value || '').trim();
+  const normalized = typeof value === 'string' ? value.trim() : '';
   if (!normalized) throw new TypeError(`${label} must be non-empty`);
   return normalized;
 }
@@ -85,4 +85,36 @@ export function normalizeReviewVerdict(input) {
     verdict,
     evidenceRefs,
   });
+}
+
+export function reviewArtifactRef(activationId) {
+  return 'artifact:.rex-harness/review-' + activationId + '.json';
+}
+
+// 输入不是审查产物。两轴共享当前激活的一份结论，不能拼接不同批次的报告。
+export function verifySnapshotVerdict(command, evidence, snapshot, resolveVerdict) {
+  const { activationId } = command;
+  const ref = reviewArtifactRef(activationId);
+  for (const kind of ['standards-review-recorded', 'spec-review-recorded']) {
+    const items = evidence.filter((entry) => entry.kind === kind);
+    if (items.length !== 1 || !items[0].refs.includes(ref) || !items[0].refs.includes(snapshot.ref)) {
+      throw new Error('Review requires both axes bound to ' + ref + ' and the current snapshot');
+    }
+  }
+  const input = resolveVerdict?.(activationId);
+  const verdict = normalizeReviewVerdict(input);
+  if (input.status !== 'complete' || verdict.verdict !== 'pass'
+    || [...verdict.standardsFindings, ...verdict.specFindings].some((item) => item.severity === 'hard')) {
+    throw new Error('Review is incomplete or requires changes; do not accept this delivery');
+  }
+  const spec = snapshot.documents.find((doc) => doc.role === 'spec');
+  if (verdict.diffRef !== snapshot.ref || verdict.fixedPoint !== (snapshot.mergeBase || snapshot.base)
+    || !verdict.evidenceRefs.includes(snapshot.ref) || !verdict.evidenceRefs.includes('activation:' + activationId)
+    || verdict.evidenceRefs.some((value) => value.startsWith('review-snapshot:') && value !== snapshot.ref)
+    || verdict.evidenceRefs.some((value) => value.startsWith('activation:') && value !== 'activation:' + activationId)
+    || verdict.specStatus !== (spec ? 'available' : 'missing') || verdict.specSource !== (spec?.path ?? null)
+    || (!spec && verdict.specFindings.length)) {
+    throw new Error('Review verdict must match the current activation, snapshot, fixed point and spec');
+  }
+  return verdict;
 }
