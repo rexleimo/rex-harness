@@ -2,6 +2,18 @@
 
 本文件记录 `rex-harness` 独立产品的公开变化。版本遵循 Semantic Versioning。
 
+## [2.0.0] - 2026-12-13
+
+### Breaking changes
+
+- For a direct review, declare the worktree, commit or range explicitly. Review providers must read the snapshot at `review.inputRef` and submit a matching structured verdict at `review.verdictRef`. An incomplete review or a request for changes blocks acceptance.
+- Delivery now checks evidence against the reviewed changes and the acceptance criteria captured at task start. Integrations must submit the required receipts and check the Rex acceptance result before reporting success.
+
+### Added
+
+- Node deliveries can check coverage and replay committed tests, their JSON fixtures and reachable package exports against a baseline. Rex reports unchanged failures separately and rejects regressions. The provider contract describes the supported cases and discovery limits.
+- Worktree snapshots include new files and distinguish sparse checkout omissions from deletions. Historical reviews use the selected Git objects.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added
