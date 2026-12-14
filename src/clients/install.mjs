@@ -36,6 +36,7 @@ export const rexWorkflowSkill = Object.freeze({
   id: 'rex-workflow',
   instructionsRef: 'skill-sources/rex-workflow/SKILL.md',
 });
+export const CLIENT_PROJECTION_MODES = Object.freeze(['full', 'entry-only', 'auto']);
 
 /**
  * Shared reference skills ride every client projection alongside the workflow
@@ -163,14 +164,15 @@ function isWithin(parent, candidate) {
   return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
 }
 
-function sourcePlan(packageRoot, projectionHistory, packageVersion) {
+function sourcePlan(packageRoot, projectionHistory, packageVersion, { mode = 'full' } = {}) {
   const sourceRootPath = path.resolve(packageRoot, 'skill-sources');
   const sourceRootStats = lstatOrNull(sourceRootPath);
   if (!sourceRootStats?.isDirectory() || sourceRootStats.isSymbolicLink()) {
     throw new Error('bundled Rex skill-sources must be a plain directory');
   }
   const sourceRoot = fs.realpathSync(sourceRootPath);
-  const plans = skillIds().map((skillId) => {
+  const targetSkillIds = mode === 'entry-only' ? [rexWorkflowSkill.id] : skillIds();
+  const plans = targetSkillIds.map((skillId) => {
     const source = path.join(sourceRoot, skillId);
     const stats = lstatOrNull(source);
     if (!stats?.isDirectory() || stats.isSymbolicLink()) {
@@ -189,7 +191,12 @@ function sourcePlan(packageRoot, projectionHistory, packageVersion) {
       source,
       sourceDigest,
       historicalDigests,
-      marker: Object.freeze({ skillId, sourceDigest, packageVersion }),
+      marker: Object.freeze({
+        skillId,
+        sourceDigest,
+        packageVersion,
+        ...(mode === 'entry-only' ? { projectionMode: 'entry-only' } : {}),
+      }),
     });
   });
   return Object.freeze({ sourceRoot, plans: Object.freeze(plans) });
@@ -216,6 +223,7 @@ function targetSnapshot(target, skillId) {
     targetDigest,
     markerStatus: markerState.status,
     markerDigest: markerState.marker?.sourceDigest || '',
+    markerProjectionMode: markerState.marker?.projectionMode || 'full',
   });
 }
 
@@ -224,7 +232,8 @@ function snapshotsMatch(left, right) {
     && right.kind === 'directory'
     && left.targetDigest === right.targetDigest
     && left.markerStatus === right.markerStatus
-    && left.markerDigest === right.markerDigest;
+    && left.markerDigest === right.markerDigest
+    && left.markerProjectionMode === right.markerProjectionMode;
 }
 
 function projectionConflict(reason, { sourceDigest = '', targetDigest = '', markerDigest = '', recoveryPath = '' } = {}) {
@@ -250,6 +259,10 @@ function decideProjection(plan, snapshot) {
     }
     if (markerStatus === 'valid' && markerDigest !== targetDigest) {
       return projectionConflict('marker-digest-mismatch', { sourceDigest, targetDigest, markerDigest });
+    }
+    const expectedMode = plan.marker.projectionMode || 'full';
+    if (markerStatus === 'valid' && snapshot.markerProjectionMode !== expectedMode) {
+      return Object.freeze({ outcome: 'update', snapshot });
     }
     return Object.freeze({
       outcome: markerStatus === 'valid' ? 'skip' : 'adopt',
@@ -497,24 +510,56 @@ function recoverInterruptedArtifacts(targetRoot, plan) {
   return Object.freeze({ events: Object.freeze(events), blocker: null });
 }
 
+function pruneSecondaryRexProjections(targetRoot) {
+  if (!lstatOrNull(targetRoot)) return Object.freeze([]);
+  assertPlainDirectory(targetRoot, 'Rex projection path');
+  const pruned = [];
+  for (const entry of fs.readdirSync(targetRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === rexWorkflowSkill.id) continue;
+    const entryPath = path.join(targetRoot, entry.name);
+    const stats = lstatOrNull(entryPath);
+    if (!stats?.isDirectory() || stats.isSymbolicLink() || resolvesOutsideEntry(entryPath)) continue;
+    const markerState = readProjectionMarker(entryPath, entry.name);
+    if (markerState.status !== 'valid') continue;
+    fs.rmSync(entryPath, { recursive: true, force: true });
+    pruned.push(entry.name);
+  }
+  return Object.freeze(pruned.sort());
+}
+
+function resolveEffectiveProjectionMode(resolvedTargetRoot, requestedMode) {
+  if (requestedMode !== 'auto') return requestedMode;
+  const workflowTarget = path.join(resolvedTargetRoot, rexWorkflowSkill.id);
+  if (!lstatOrNull(workflowTarget)) return 'full';
+  const markerState = readProjectionMarker(workflowTarget, rexWorkflowSkill.id);
+  return markerState.status === 'valid' && markerState.marker?.projectionMode === 'entry-only'
+    ? 'entry-only'
+    : 'full';
+}
+
 export function installClientProjection({
   client,
   rootDir = process.cwd(),
   targetRoot,
   packageRoot = PACKAGE_ROOT,
+  mode = 'full',
 } = {}) {
   const clientId = String(client || '').trim().toLowerCase();
   const relativeSkillRoot = CLIENT_SKILL_ROOTS[clientId];
   if (!relativeSkillRoot) throw new Error(`unsupported rex-harness client: ${clientId || '(empty)'}`);
+  if (!CLIENT_PROJECTION_MODES.includes(mode)) {
+    throw new Error(`unsupported rex-harness projection mode: ${mode} (expected ${CLIENT_PROJECTION_MODES.join(', ')})`);
+  }
 
   const projectRoot = path.resolve(rootDir);
   const requestedTargetRoot = targetRoot
     ? (path.isAbsolute(targetRoot) ? path.resolve(targetRoot) : path.resolve(projectRoot, targetRoot))
     : path.join(projectRoot, relativeSkillRoot);
   const resolvedTargetRoot = canonicalizePotentialPath(requestedTargetRoot);
+  const effectiveMode = resolveEffectiveProjectionMode(resolvedTargetRoot, mode);
   const projectionHistory = readProjectionHistory(packageRoot);
   const packageVersion = readPackageVersion(packageRoot);
-  const sources = sourcePlan(packageRoot, projectionHistory, packageVersion);
+  const sources = sourcePlan(packageRoot, projectionHistory, packageVersion, { mode: effectiveMode });
   if (isWithin(sources.sourceRoot, resolvedTargetRoot)) {
     throw new Error('Rex projection target must not overlap bundled skill-sources');
   }
@@ -576,7 +621,10 @@ export function installClientProjection({
     }
   }
 
-  const changedCount = installed.length + updated.length + adopted.length + migrated.length;
+  const pruned = effectiveMode === 'entry-only' && errors.length === 0 && conflicts.length === 0
+    ? pruneSecondaryRexProjections(resolvedTargetRoot)
+    : Object.freeze([]);
+  const changedCount = installed.length + updated.length + adopted.length + migrated.length + pruned.length;
   /* work-8：只在无 error/conflict 的成功轮修剪 recovery 备份——出问题的安装可能需要更多恢复点。 */
   const prunedRecoveryBackups = errors.length === 0 && conflicts.length === 0
     ? pruneRecoveryBackups({
@@ -592,12 +640,14 @@ export function installClientProjection({
     kind: 'rex.client-install-result.v1',
     status,
     client: clientId,
+    projectionMode: effectiveMode,
     skillRoot: resolvedTargetRoot,
     installed: Object.freeze(installed),
     updated: Object.freeze(updated),
     adopted: Object.freeze(adopted),
     migrated: Object.freeze(migrated),
     skipped: Object.freeze(skipped),
+    pruned,
     conflicts: Object.freeze(conflicts),
     conflictDetails: Object.freeze(conflictDetails),
     errors: Object.freeze(errors),

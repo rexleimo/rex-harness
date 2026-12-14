@@ -5,9 +5,10 @@ import path from 'node:path';
 export const PROJECTION_MARKER_FILE = '.rex-projection.json';
 export const PROJECTION_MARKER_KIND = 'rex.client-skill-projection.v1';
 export const PROJECTION_HISTORY_KIND = 'rex.client-projection-history.v1';
+export const PROJECTION_MODES = Object.freeze(['full', 'entry-only']);
 
 const DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/u;
-const MARKER_KEYS = new Set(['schemaVersion', 'kind', 'skillId', 'sourceDigest', 'packageVersion']);
+const MARKER_KEYS = new Set(['schemaVersion', 'kind', 'skillId', 'sourceDigest', 'packageVersion', 'projectionMode']);
 const HISTORY_KEYS = new Set(['schemaVersion', 'kind', 'skills']);
 
 function normalizedRelative(value) {
@@ -75,6 +76,11 @@ function normalizedMarker(value, expectedSkillId) {
   const skillId = String(value.skillId || '').trim();
   const sourceDigest = String(value.sourceDigest || '').trim();
   const packageVersion = String(value.packageVersion || '').trim();
+  const rawMode = value.projectionMode;
+  const projectionMode = rawMode === undefined ? '' : String(rawMode).trim();
+  if (rawMode !== undefined && !PROJECTION_MODES.includes(projectionMode)) {
+    return null;
+  }
   if (value.schemaVersion !== 1
     || value.kind !== PROJECTION_MARKER_KIND
     || !skillId
@@ -88,6 +94,7 @@ function normalizedMarker(value, expectedSkillId) {
     skillId,
     sourceDigest,
     ...(packageVersion ? { packageVersion } : {}),
+    ...(projectionMode === 'entry-only' ? { projectionMode } : {}),
   });
 }
 
@@ -106,9 +113,12 @@ export function readProjectionMarker(targetDir, skillId) {
   }
 }
 
-export function writeProjectionMarker(targetDir, { skillId, sourceDigest, packageVersion = '' }) {
+export function writeProjectionMarker(targetDir, { skillId, sourceDigest, packageVersion = '', projectionMode = '' }) {
   if (!skillId || !DIGEST_PATTERN.test(sourceDigest)) {
     throw new TypeError('projection marker requires a skill id and sha256 source digest');
+  }
+  if (projectionMode && !PROJECTION_MODES.includes(projectionMode)) {
+    throw new TypeError(`unsupported projection mode: ${projectionMode}`);
   }
   assertPlainDirectory(targetDir, 'projection marker target');
   const markerPath = path.join(targetDir, PROJECTION_MARKER_FILE);
@@ -123,6 +133,7 @@ export function writeProjectionMarker(targetDir, { skillId, sourceDigest, packag
     skillId,
     sourceDigest,
     ...(packageVersion ? { packageVersion } : {}),
+    ...(projectionMode === 'entry-only' ? { projectionMode } : {}),
   };
   const temporary = path.join(targetDir, `.rex-marker-${randomUUID()}`);
   let descriptor;

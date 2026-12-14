@@ -603,3 +603,53 @@ test('a conflicted install run prunes nothing (work-8 counterexample)', async ()
     await rm(rootDir, { recursive: true, force: true });
   }
 });
+
+test('entry-only mode installs rex-workflow cleanly, preserves user skills, auto-persists across runs, and restores full mode', async () => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), 'rex-client-entry-only-'));
+  try {
+    const codexRoot = path.join(rootDir, '.codex', 'skills');
+
+    // (a) Fresh entry-only install creates only rex-workflow with valid marker.
+    const fresh = installClientProjection({ client: 'codex', rootDir, mode: 'entry-only' });
+    assert.equal(fresh.status, 'installed');
+    assert.equal(fresh.projectionMode, 'entry-only');
+    assert.deepEqual(fresh.installed, ['rex-workflow']);
+    assert.deepEqual(fresh.conflicts, []);
+    assert.deepEqual(await readdir(codexRoot), ['rex-workflow']);
+    const freshMarker = JSON.parse(await readFile(path.join(codexRoot, 'rex-workflow', PROJECTION_MARKER_FILE), 'utf8'));
+    assert.equal(freshMarker.projectionMode, 'entry-only');
+
+    // (c) Repeated auto run stays unchanged with zero invalid-marker conflicts.
+    const autoRepeat = installClientProjection({ client: 'codex', rootDir, mode: 'auto' });
+    assert.equal(autoRepeat.status, 'unchanged');
+    assert.equal(autoRepeat.projectionMode, 'entry-only');
+    assert.deepEqual(autoRepeat.skipped, ['rex-workflow']);
+    assert.deepEqual(autoRepeat.pruned, []);
+    assert.deepEqual(autoRepeat.conflicts, []);
+
+    // (d) Switching entry-only -> full restores all bundled skills cleanly.
+    const fullRestore = installClientProjection({ client: 'codex', rootDir, mode: 'full' });
+    assert.equal(fullRestore.status, 'installed');
+    assert.equal(fullRestore.projectionMode, 'full');
+    assert.deepEqual(fullRestore.updated, ['rex-workflow']);
+    assert.deepEqual(fullRestore.conflicts, []);
+    assert.equal((await readdir(codexRoot)).length, expectedSkills.length);
+    const fullMarker = JSON.parse(await readFile(path.join(codexRoot, 'rex-workflow', PROJECTION_MARKER_FILE), 'utf8'));
+    assert.equal(fullMarker.projectionMode, undefined);
+
+    // Add a user-owned skill directory alongside full Rex install.
+    await mkdir(path.join(codexRoot, 'user-custom-skill'), { recursive: true });
+    await writeFile(path.join(codexRoot, 'user-custom-skill', 'SKILL.md'), '# custom\n', 'utf8');
+
+    // (b) Switching full -> entry-only prunes only secondary Rex skills and keeps user-custom-skill.
+    const switchedEntry = installClientProjection({ client: 'codex', rootDir, mode: 'entry-only' });
+    assert.equal(switchedEntry.status, 'installed');
+    assert.equal(switchedEntry.projectionMode, 'entry-only');
+    assert.deepEqual(switchedEntry.updated, ['rex-workflow']);
+    assert.deepEqual(switchedEntry.conflicts, []);
+    assert.equal(switchedEntry.pruned.length, expectedSkills.length - 1);
+    assert.deepEqual((await readdir(codexRoot)).sort(), ['rex-workflow', 'user-custom-skill']);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
