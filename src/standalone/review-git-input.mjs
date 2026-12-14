@@ -233,7 +233,12 @@ function withReviewIndex(root, original, baseline, visit) {
 
 // 仅信任 Git 规则实际排除的索引项。手动标志不能掩盖检出范围内的修改或删除。
 function copyIndex(git, isolated, index, dir, omitted, assumed) {
-  fs.copyFileSync(index, path.join(dir, 'index'));
+  // Git 对时间戳不早于索引的等长文件会复查内容。副本若带上复制时间，
+  // 这层保护会失效。向下取整到秒，避免跨文件系统时把边界向后推。
+  const timestamp = Number(fs.statSync(index, { bigint: true }).mtimeNs / 1_000_000_000n);
+  const target = path.join(dir, 'index');
+  fs.copyFileSync(index, target);
+  fs.utimesSync(target, timestamp, timestamp);
   const clear = (flag, paths) => {
     if (paths.length) isolated(['update-index', '-z', flag, '--stdin'], [0], paths.join('\0') + '\0');
   };

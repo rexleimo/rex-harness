@@ -2,6 +2,12 @@
 
 本文件记录 `rex-harness` 独立产品的公开变化。版本遵循 Semantic Versioning。
 
+## [2.0.1] - 2026-12-14
+
+### Fixed
+
+- Worktree reviews retain Git's timestamp check for same-size edits when copying the index. A rapid edit to a tracked file can no longer disappear from the review because the private copy received a later timestamp. The regression test covers both a tracked edit alone and an edit alongside an untracked file.
+
 ## [2.0.0] - 2026-12-13
 
 ### Breaking changes

@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { captureStandaloneExecutionReceipt, observeDelivery, openSessionReview } from '../../src/index.mjs';
+import {
+  captureStandaloneExecutionReceipt, observeDelivery, openSessionReview, prepareReviewSnapshot, readReviewSnapshot,
+} from '../../src/index.mjs';
 
 const source = 'app/amount.mjs';
 const testFile = 'app/amount.test.mjs';
@@ -51,6 +53,35 @@ test('double', () => assert.equal(amount(2), 4));
   };
   return { git, root, write, start };
 }
+
+test('worktree review detects same-size edits at the Git index timestamp boundary', t => {
+  const { git, root, write } = fixture(t, null);
+  git('config', 'core.trustctime', 'false');
+  git('config', 'core.checkStat', 'minimal');
+  git('config', 'core.autocrlf', 'false');
+  const stamp = 1700000000;
+  const edit = value => {
+    write('SPEC.md', value);
+    fs.utimesSync(path.join(root, 'SPEC.md'), stamp, stamp);
+  };
+  edit('COMMIT_SPEC\n');
+  git('add', 'SPEC.md');
+  git('commit', '-qm', 'spec');
+  edit('LOCAL_DRAFT\n');
+  const index = path.join(root, '.git/index');
+  fs.utimesSync(index, stamp, stamp);
+  const before = fs.readFileSync(index);
+  assert.equal(git('--no-optional-locks', 'diff', 'HEAD', '--name-only'), 'SPEC.md');
+  for (const expected of [['SPEC.md'], ['SPEC.md', 'new.js']]) {
+    if (expected.length > 1) write('new.js', 'NEW_UNTRACKED\n');
+    const { ref } = prepareReviewSnapshot({ rootDir: root, declaration: { scope: 'worktree' } });
+    assert.ok(ref, 'Git found a tracked edit but the review is empty');
+    const snapshot = readReviewSnapshot({ rootDir: root, ref });
+    assert.deepEqual(snapshot.paths, expected);
+    assert.ok(snapshot.patch.includes('+LOCAL_DRAFT'));
+    assert.deepEqual(fs.readFileSync(index), before);
+  }
+});
 
 test('sparse delivery excludes omitted files but preserves the effective worktree baseline', t => {
   const { git, root, write, start } = fixture(t);

@@ -1,6 +1,6 @@
 {
   "name": "@rexleimo/rex-harness",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Standalone evidence-driven workflow control plane for coding agents",
   "type": "module",
   "repository": {
