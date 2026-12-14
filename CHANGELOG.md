@@ -2,6 +2,12 @@
 
 本文件记录 `rex-harness` 独立产品的公开变化。版本遵循 Semantic Versioning。
 
+## [2.1.0] - 2026-12-14
+
+### Added
+
+- Client projection now supports `full`, `entry-only`, and `auto` modes (`installClientProjection` `mode` option and `rex-harness init --entry-only`). `entry-only` projects only `rex-workflow`, prunes secondary Rex skill projections with valid markers, and records `projectionMode` in `.rex-projection.json` so `auto` upgrades preserve the active mode.
+
 ## [2.0.1] - 2026-12-14
 
 ### Fixed
